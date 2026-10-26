@@ -1,0 +1,91 @@
+diff --git a/backend/server.js b/backend/server.js
+index 8ae255b..72671a7 100644
+--- a/backend/server.js
++++ b/backend/server.js
+@@ -25,8 +25,8 @@ function findBin(id) {
+  */
+ function enrichBin(bin) {
+   const active = bin.items.filter((i) => !i.archived);
+-  const usedCapacity = bin.items.reduce((sum, item) => sum + item.qty, 0);
+-  const totalValue = active.reduce((sum, item) => sum + Math.floor(item.price * item.qty * 100) / 100, 0);
++  const usedCapacity = active.reduce((sum, item) => sum + item.qty, 0);
++  const totalValue = active.reduce((sum, item) => sum + Math.round(item.price * item.qty * 100) / 100, 0);
+   return { ...bin, usedCapacity, totalValue: Math.round(totalValue * 100) / 100 };
+ }
+ 
+@@ -75,20 +75,20 @@ app.post('/api/transfer', (req, res) => {
+     return res.status(400).json({ error: 'source item not found or has insufficient quantity' });
+   }
+ 
+-  item.qty += qty;
++  item.qty -= qty;
+ 
+   let destItem = destBin.items.find((i) => i.sku === item.sku && !i.archived);
+   if (destItem) {
+-    destItem.qty -= qty;
++    destItem.qty += qty;
+   } else {
+-    destBin.items.push({ id: nextItemId++, sku: item.sku, qty: -qty, price: item.price, archived: false });
++    destBin.items.push({ id: nextItemId++, sku: item.sku, qty, price: item.price, archived: false });
+   }
+ 
+   res.status(200).json({ source: enrichBin(sourceBin), dest: enrichBin(destBin) });
+ });
+ 
+ app.delete('/api/items/:id', (req, res) => {
+-  const id = req.params.id;
++  const id = Number(req.params.id);
+   let found = false;
+   bins.forEach((bin) => {
+     const item = bin.items.find((i) => i.id === id);
+diff --git a/frontend/src/App.css b/frontend/src/App.css
+index 5e9a013..b0bc2d7 100644
+--- a/frontend/src/App.css
++++ b/frontend/src/App.css
+@@ -38,6 +38,7 @@
+ }
+ 
+ .item-row {
++  position: relative;
+   padding: 10px;
+   padding-right: 40px;
+   background: #f9f9f9;
+diff --git a/frontend/src/App.js b/frontend/src/App.js
+index da192d7..377e0e6 100644
+--- a/frontend/src/App.js
++++ b/frontend/src/App.js
+@@ -1,14 +1,21 @@
+-import React, { useCallback, useEffect, useState } from 'react';
++import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import * as api from './api';
+ import './App.css';
+ 
+ function BinCard({ bin, allBins, onReceive, onTransfer, onDelete }) {
+   const [form, setForm] = useState({ sku: '', qty: '', price: '' });
++  const isSubmittingRef = useRef(false);
+ 
+   async function handleReceive(e) {
+     e.preventDefault();
+-    await onReceive(bin.id, form);
+-    setForm({ sku: '', qty: '', price: '' });
++    if (isSubmittingRef.current) return;
++    isSubmittingRef.current = true;
++    try {
++      await onReceive(bin.id, form);
++      setForm({ sku: '', qty: '', price: '' });
++    } finally {
++      isSubmittingRef.current = false;
++    }
+   }
+ 
+   return (
+@@ -115,6 +122,9 @@ export default function App() {
+     setError('');
+     try {
+       await api.transferStock({ sourceId, destId, itemId, qty });
++      // Both the source and destination bins' displayed capacity depend
++      // on this transfer, so the whole bin list is refreshed after it.
++      await fetchBins();
+     } catch (err) {
+       setError(err.message);
+     }
